@@ -1,0 +1,128 @@
+@echo off
+setlocal enabledelayedexpansion
+
+:: Script Configuration
+set PYTHON_VERSION=3.11.5
+set INSTALL_DIR=%USERPROFILE%\PortablePython
+set PYTHON_URL=https://www.python.org/ftp/python/%PYTHON_VERSION%/python-%PYTHON_VERSION%-embed-amd64.zip
+set GET_PIP_URL=https://bootstrap.pypa.io/get-pip.py
+
+echo Installing portable Python to: %INSTALL_DIR%
+
+:: Clean up existing installation
+if exist "%INSTALL_DIR%" (
+    echo Cleaning up old installation...
+    rd /s /q "%INSTALL_DIR%"
+)
+
+:: Create installation directory
+mkdir "%INSTALL_DIR%"
+cd "%INSTALL_DIR%"
+
+:: Download embedded Python
+echo Downloading Python %PYTHON_VERSION%...
+curl -L "%PYTHON_URL%" -o python.zip
+if not exist "python.zip" (
+    echo Error: Failed to download Python
+    goto :error
+)
+
+:: Extract Python
+echo Extracting Python...
+powershell -Command "Expand-Archive -Path python.zip -DestinationPath . -Force"
+del python.zip
+
+:: Remove the existing python*._pth file which restricts imports
+for /f "tokens=*" %%i in ('dir /b python*._pth') do del "%%i"
+
+:: Create necessary directories
+mkdir Lib 2>nul
+mkdir Lib\site-packages 2>nul
+mkdir DLLs 2>nul
+mkdir Scripts 2>nul
+
+:: Create sitecustomize.py to set up encoding
+echo Creating sitecustomize.py...
+(
+echo import sys
+echo import os
+echo import encodings
+echo sys.path.append^(os.path.join^(sys.base_prefix, 'Lib'^)^)
+echo sys.path.append^(os.path.join^(sys.base_prefix, 'Lib\site-packages'^)^)
+) > Lib\sitecustomize.py
+
+:: Download get-pip.py and install pip
+echo Downloading and installing pip...
+curl -L "%GET_PIP_URL%" -o get-pip.py
+python.exe get-pip.py --no-warn-script-location
+del get-pip.py
+
+:: Create a batch file to set up the environment
+echo Creating environment setup batch file...
+(
+echo @echo off
+echo set PYTHONPATH=%INSTALL_DIR%\Lib;%INSTALL_DIR%\Lib\site-packages
+echo set PYTHONHOME=%INSTALL_DIR%
+echo set PATH=%INSTALL_DIR%;%INSTALL_DIR%\Scripts;%%PATH%%
+echo %%*
+) > run_with_env.bat
+
+:: Install required packages using the environment setup
+echo Installing required packages...
+call run_with_env.bat Scripts\pip.exe install --no-cache-dir --no-warn-script-location pycryptodome
+call run_with_env.bat Scripts\pip.exe install --no-cache-dir --no-warn-script-location pywin32
+call run_with_env.bat Scripts\pip.exe install --no-cache-dir --no-warn-script-location requests
+
+:: Add to USER PATH (no admin rights needed)
+echo Adding Python to your PATH...
+for /f "tokens=2*" %%a in ('reg query HKCU\Environment /v PATH') do set USER_PATH=%%b
+setx PATH "%INSTALL_DIR%;%INSTALL_DIR%\Scripts;%USER_PATH%"
+
+:: Create test script
+echo Creating test script...
+(
+echo import os
+echo import os.path
+echo import sqlite3
+echo import re
+echo import uuid
+echo import requests
+echo import shutil
+echo import json
+echo import base64
+echo try:
+echo     from Crypto.Cipher import AES
+echo     import win32crypt
+echo     print^("All modules imported successfully!"^)
+echo except ImportError as e:
+echo     print^("Import error:", e^)
+) > test_imports.py
+
+:: Create a user-friendly launcher
+echo Creating python-portable.bat...
+(
+echo @echo off
+echo set PYTHONPATH=%INSTALL_DIR%\Lib;%INSTALL_DIR%\Lib\site-packages
+echo set PYTHONHOME=%INSTALL_DIR%
+echo set PATH=%INSTALL_DIR%;%INSTALL_DIR%\Scripts;%%PATH%%
+echo python.exe %%*
+) > python-portable.bat
+
+echo.
+echo Installation complete! To use Python:
+echo 1. Use python-portable.bat to run Python
+echo 2. Try: python-portable.bat test_imports.py
+echo.
+echo For example:
+echo python-portable.bat -c "print('Hello, World!')"
+echo.
+goto :end
+
+:error
+echo.
+echo Installation failed! Please check the error messages above.
+pause
+exit /b 1
+
+:end
+pause
